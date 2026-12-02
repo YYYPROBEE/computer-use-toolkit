@@ -7,9 +7,8 @@ Computer Use 架构的确定性判定工具包：一个零依赖 MCP stdio 服�
 - A zero-dependency MCP stdio server for deterministic Computer Use analysis.
 - Tools: cost/CST, cascade verdicts, power analysis, attention savings, and run validation.
 - It does not control a browser or execute GUI actions; an optional OpenAI-compatible endpoint can be configured for action proposals.
-- Also includes a benchmark report (`benchmarks/`) for ScreenSpot-v2 and UI-Vision; raw data and datasets are not included.
 
-本仓库包含 MCP 服务器与一份基准评测报告（[`benchmarks/SSV2_UIVISION.md`](benchmarks/SSV2_UIVISION.md)）；不包含插件、原始基准数据或数据集。
+本仓库只包含 MCP 服务器；不包含插件、基准数据或研究文档。
 
 ## 快速开始
 
@@ -42,16 +41,6 @@ cd mcp && npm test
 
 除 `fast_propose_action` 外，其余 7 个工具都是只读/离线计算。`fast_propose_action` 会把截图发送到你配置的外部 API；使用前请确认端点可信，并由宿主校验/审批模型返回的动作。
 
-## 基准结果
-
-[`benchmarks/SSV2_UIVISION.md`](benchmarks/SSV2_UIVISION.md) 记录了用 `fast_propose_action` 做单步 grounding 的评测（ScreenSpot-v2 + UI-Vision，严格 point-in-bbox，1280×720 letterbox）：
-
-- 全量 eval（1972 题 × 3 seed，DeepSeek V4.1 Flash，T=0）：总体命中率 **71.1% ± 0.4**（全样本口径）；ScreenSpot-v2 全量 1272 题 **91.0%**。
-- 开发集 600 题路由流水线：**65.3%**；与宿主 computer-use skill 的开发集 40 题配对锚点：MCP **80.0% vs 60.0%**（McNemar p=0.0078），p50 快 1.37×。
-- 与同模型脚本化 CU 基线（1972 题配对）：MCP **71.1% vs 56.5%**（p<0.0001）。
-
-这些是**特定环境下的实测结果**（单一模型；全量 eval 为 3 seed，dev 轮为单次；非 avg@k），不是本工具包的通用保证；口径与限制见报告全文。数据集与原始运行数据不随仓库发布。
-
 ## 注意力创新点
 
 `attention_savings` 背后是一套事件驱动的“注意力网关”（L1）方法论，不是 Transformer 的 self-attention；本仓库只把节省率和假设算清楚，不实现截图、ROI 裁剪或调度。
@@ -70,7 +59,7 @@ cd mcp && npm test
 - 这是**方法论与判定工具包**，不是 Computer Use 运行时：不启动浏览器、不调用模型执行任务。
 - 成本、时延、成功率结论来自用户输入或本地公式；默认单价是示例快照，属估算，报告中应标注 `[估算]`。
 - 夹具是合成数据，只用于验证脚本行为，不是基准实测结果。
-- 仓库附带一份基准评测报告（数字见 `benchmarks/`），但不附带截图、原始运行数据或数据集；复现所需输入由使用者自行获取。
+- 仓库不附带基准结果、截图或数据集；所有输入由使用者提供。
 
 ## 开发
 
