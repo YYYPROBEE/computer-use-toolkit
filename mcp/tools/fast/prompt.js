@@ -15,7 +15,8 @@ const DEFAULT_ACTIONS = Object.freeze([
 
 // sequence 是 opt-in：只有调用方在 allowed_actions 里显式给出时才允许，
 // 默认动作集保持原来的 10 个原子动作，避免改变既有客户端行为。
-const ALLOWED_ACTIONS = Object.freeze([...DEFAULT_ACTIONS, 'sequence', 'select']);
+const ALLOWED_ACTIONS = Object.freeze([...DEFAULT_ACTIONS, 'sequence', 'select', 'select_region']);
+const REGION_PROMPT_RULE = '8d. 若允许 select_region，输出 {"type":"select_region","x1":<0-1000>,"y1":<0-1000>,"x2":<0-1000>,"y2":<0-1000>,"confidence":<0-1>,"reason":"..."} 表示目标区域；需满足 x2>x1、y2>y1，不要用 click 代替区域。';
 
 const SYSTEM_PROMPT = [
   '你是 Computer Use 的快执行器，只负责提出下一个 GUI 动作。',
@@ -93,7 +94,7 @@ function buildMessages({ instruction, uiState, history, allowedActions, image, d
   }
 
   return [
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: allowedActions.includes('select_region') ? `${SYSTEM_PROMPT}\n${REGION_PROMPT_RULE}` : SYSTEM_PROMPT },
     { role: 'user', content },
   ];
 }
@@ -218,6 +219,14 @@ function sanitizeAction(obj, allowedActions) {
     action.x = coord(obj.x, 'x');
     action.y = coord(obj.y, 'y');
     action.option = textField(obj.option, 'option', 200);
+  } else if (type === 'select_region') {
+    action.x1 = coord(obj.x1, 'x1');
+    action.y1 = coord(obj.y1, 'y1');
+    action.x2 = coord(obj.x2, 'x2');
+    action.y2 = coord(obj.y2, 'y2');
+    if (!(action.x2 > action.x1) || !(action.y2 > action.y1)) {
+      throw new Error('模型返回的 select_region 必须满足 x2>x1 且 y2>y1');
+    }
   } else if (type === 'scroll') {
     action.dx = finiteNumber(obj.dx === undefined ? 0 : obj.dx, 'dx', -10000, 10000);
     action.dy = finiteNumber(obj.dy === undefined ? 0 : obj.dy, 'dy', -10000, 10000);

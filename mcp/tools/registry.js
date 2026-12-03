@@ -202,7 +202,7 @@ const TOOLS = [
         allowed_actions: {
           type: 'array',
           items: { type: 'string', enum: [...ALLOWED_ACTIONS] },
-          description: '动作白名单，默认 click/double_click/right_click/type/key/scroll/drag/wait/done/fail；可显式加 sequence 与 select',
+          description: '动作白名单，默认 click/double_click/right_click/type/key/scroll/drag/wait/done/fail；可显式加 sequence、select 与 select_region（区域框 x1,y1,x2,y2）',
         },
         max_tokens: { type: 'integer', minimum: 16, maximum: 2048, description: '输出上限，默认取环境配置（256）' },
         temperature: { type: 'number', minimum: 0, maximum: 1, description: '默认 0' },
