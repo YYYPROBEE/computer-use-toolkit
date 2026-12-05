@@ -1,11 +1,23 @@
 'use strict';
 
-function redact(text, apiKey) {
+const { sanitizeUrl } = require('./env');
+
+function redact(text, apiKey, baseUrl) {
   if (!text) return '';
   let value = String(text);
   if (apiKey) {
     value = value.split(apiKey).join('<redacted>');
     value = value.split(`Bearer ${apiKey}`).join('Bearer <redacted>');
+  }
+  if (baseUrl) {
+    value = value.split(baseUrl).join(sanitizeUrl(baseUrl));
+    try {
+      const parsed = new URL(baseUrl);
+      const userinfo = `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}`;
+      if (userinfo) value = value.split(userinfo).join('<redacted>');
+    } catch {
+      // 非法 URL 不参与替换；配置阶段已拒绝回显原值
+    }
   }
   return value;
 }
@@ -98,13 +110,13 @@ async function callFastModel({ config, messages, maxTokens, temperature, timeout
   } catch (err) {
     const name = err && err.name ? err.name : 'Error';
     const message = err && err.message ? err.message : String(err);
-    throw new Error(redact(`请求失败：${name}: ${message}`, config.apiKey));
+    throw new Error(redact(`请求失败：${name}: ${message}`, config.apiKey, config.baseUrl));
   }
 
   const latencyMs = Date.now() - started;
   const raw = await response.text();
   if (!response.ok) {
-    throw new Error(redact(`API ${response.status}：${truncate(raw, 500)}`, config.apiKey));
+    throw new Error(redact(`API ${response.status}：${truncate(raw, 500)}`, config.apiKey, config.baseUrl));
   }
 
   let json;

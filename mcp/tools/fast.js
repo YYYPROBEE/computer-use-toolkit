@@ -1,6 +1,6 @@
 'use strict';
 
-const { getFastConfig } = require('./fast/env');
+const { getFastConfig, sanitizeUrl } = require('./fast/env');
 const { readImageFromFile, readImageFromBase64 } = require('./fast/image');
 const { ALLOWED_ACTIONS, DEFAULT_ACTIONS, buildMessages, parseAction } = require('./fast/prompt');
 const { callFastModel } = require('./fast/client');
@@ -9,7 +9,14 @@ const {
   num,
   requireString,
   baseDirFrom,
+  assertKnownArgs,
 } = require('./util');
+
+const PROPOSE_KEYS = [
+  'instruction', 'screenshot_path', 'screenshot_base64', 'screenshot_detail_path',
+  'screenshot_mime', 'ui_state', 'history', 'allowed_actions', 'max_tokens',
+  'temperature', 'timeout_ms', 'base_dir',
+];
 
 function parseAllowedActions(raw) {
   if (raw === undefined || raw === null) return [...DEFAULT_ACTIONS];
@@ -28,6 +35,7 @@ function parseAllowedActions(raw) {
 
 async function propose(rawArgs) {
   const args = expectObject(rawArgs);
+  assertKnownArgs(args, PROPOSE_KEYS);
   const config = getFastConfig();
 
   const instruction = requireString(args, 'instruction');
@@ -134,13 +142,15 @@ async function propose(rawArgs) {
   };
 }
 
-function status() {
+function status(rawArgs) {
   try {
+    const args = expectObject(rawArgs);
+    assertKnownArgs(args, []);
     const config = getFastConfig();
     return {
       backend: config.backend,
       model: config.model,
-      baseUrl: config.baseUrl,
+      baseUrl: sanitizeUrl(config.baseUrl),
       keyConfigured: Boolean(config.apiKey),
       keySource: config.keySource,
       envFile: config.envInfo.file,

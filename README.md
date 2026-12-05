@@ -18,7 +18,7 @@ Computer Use 架构的确定性判定工具包：一个零依赖 MCP stdio 服�
 # 直接启动（正常由 MCP 客户端拉起）
 node mcp/server.js
 
-# 跑测试：28 个用例
+# 跑测试：45 个用例
 cd mcp && npm test
 ```
 
@@ -33,13 +33,13 @@ cd mcp && npm test
 | `verdict_grid` | 扫描 R_A0，算 B/C/A 的支配阈值与级联打平 q* |
 | `verdict_compare` | 按 task_id 配对，算成功率、Wilson 95% CI、精确 McNemar、q/q* |
 | `cost_estimate` | A/A0/B/C 四配置的单次成本、CST 与相对 A 倍数 |
-| `power_analysis` | 95% CI 全宽，或按最小可检测差异算每组样本量 |
+| `power_analysis` | Wilson CI 全宽，或按最小可检测差异算每组样本量 |
 | `attention_savings` | ROI 替换比、token 节省率与导航临界占比 |
 | `validate_run` | 校验 run 目录的 manifest、tasks、results、trace 与 retries |
 | `fast_propose_action` | 可选：调配置的 OpenAI 兼容快模型提出受白名单约束的 GUI 动作，只提案不执行 |
 | `fast_status` | 查看快模型配置状态，不发请求 |
 
-除 `fast_propose_action` 外，其余 7 个工具都是只读/离线计算。`fast_propose_action` 会把截图发送到你配置的外部 API；使用前请确认端点可信，并由宿主校验/审批模型返回的动作。
+除 `fast_propose_action` 外，其余 7 个工具都是只读/离线计算。`fast_propose_action` 会把截图与指令/UI 状态/历史等文本发送到你配置的外部 API；使用前请确认端点可信，并由宿主校验/审批模型返回的动作。
 
 ## 注意力创新点
 
@@ -49,7 +49,7 @@ cd mcp && npm test
 - **双流与 ROI 路由**：全局低频帧负责导航，局部高分辨率 ROI 负责交互；ROI 替换比例决定 token 节省的上限。
 - **两级变化检测**：分块哈希先筛候选，SSIM 复核；用抑制返回（IOR）避免反复注视同一区域，并用预算限制恶意页面制造的变化洪水。
 - **任务相关性由计划决定**：页面不能因为“看起来紧急”抢占注意力；planner 可以显式发起区域查询，注意力票与预算共享。
-- **可审计的节省率**：工具输出 ROI 替换比、50% 节省目标（Gate 1）的临界导航占比、36.3% 导航临界，以及“只压当前帧”的 15.1% 上限；调用方必须同时报告导航帧占比 k/n 和历史帧是否也被 ROI 压缩。
+- **可审计的节省率**：工具输出 ROI 替换比、50% 节省目标（Gate 1）的临界导航占比（按单张 ROI 语义约 17.3%），以及“只压当前帧”的 15.1% 上限；调用方必须同时报告导航帧占比 k/n 和历史帧是否也被 ROI 压缩。
 - **安全边界**：ROI 缩小会减少进入上下文的不可信文本，但不等于防注入；中央凹投毒（fovea poisoning）和注意力洪水（attention flooding）仍需预算、审批与指令/数据分离。
 
 这些阈值和收益是**设计目标/起始参数**，不是基准实测；注意力单独不减少模型调用次数，数量级收益需要和代码执行器组合。
@@ -68,7 +68,7 @@ cd mcp
 npm test
 ```
 
-测试覆盖 MCP 握手与 `tools/list`、错误码、JSON 边界、数值算例、脏数据拒绝、路径越界拒绝与环境变量双前缀兼容。
+测试覆盖 MCP 初始化状态机与 `tools/list`、错误码、JSON 边界、数值算例、成本默认值一致性、未知参数拒绝、网格上限、McNemar 大规模输入、脏数据与重复 ID 拒绝、run 字段类型与 trace realpath、可执行字段上限、图片目录失败关闭、URL 脱敏与环境整数严格校验。
 
 ## License
 

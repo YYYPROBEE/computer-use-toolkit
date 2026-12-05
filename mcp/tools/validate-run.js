@@ -6,10 +6,12 @@ const {
   requireString,
   baseDirFrom,
   resolveInputPath,
+  assertKnownArgs,
 } = require('./util');
 
 function run(rawArgs) {
   const args = expectObject(rawArgs);
+  assertKnownArgs(args, ['dir', 'base_dir']);
   const baseDir = baseDirFrom(args);
   const dir = resolveInputPath(baseDir, requireString(args, 'dir'), 'dir');
   const result = validateRun(dir);

@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const MAX_JSONL_BYTES = 256 * 1024 * 1024;
+
 const MANIFEST_KEYS = [
   'run_date', 'env', 'env_version', 'commit', 'seed', 'temperature',
   'models', 'prices', 'retry', 'max_steps',
@@ -18,6 +20,10 @@ const RESULT_KEYS = [
 ];
 
 function readJsonl(file) {
+  const stat = fs.statSync(file);
+  if (stat.size > MAX_JSONL_BYTES) {
+    throw new Error(`${file}: 文件过大（${stat.size} 字节，上限 ${MAX_JSONL_BYTES}）`);
+  }
   const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
   const rows = [];
   const lines = text.split(/\r?\n/);
@@ -41,6 +47,10 @@ function missingKeys(obj, keys) {
   return keys.filter((key) => !(key in obj));
 }
 
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 function parseMaxRetries(value) {
   if (Number.isInteger(value) && value >= 0) return value;
   if (typeof value === 'string') {
@@ -57,28 +67,45 @@ function validateManifest(manifest, label, errors, warnings) {
   }
   const missing = missingKeys(manifest, MANIFEST_KEYS);
   if (missing.length) errors.push(`${label}: 缺字段 ${missing.join(', ')}`);
-  if (!Number.isFinite(manifest.seed)) errors.push(`${label}: seed 必须是数字`);
-  if (!Number.isFinite(manifest.temperature)) errors.push(`${label}: temperature 必须是数字`);
-  if (!Number.isFinite(manifest.max_steps) || manifest.max_steps <= 0) {
-    errors.push(`${label}: max_steps 必须是正数`);
-  }
-  const maxRetries = parseMaxRetries(manifest.retry);
-  if (maxRetries === null) {
-    errors.push(`${label}: retry 必须是非负整数或 max_retries=N 字符串`);
-  } else if (maxRetries > 1) {
-    errors.push(`${label}: retry=${maxRetries} 超过协议上限 1`);
-  }
-  if (!isPlainObject(manifest.models)) {
-    errors.push(`${label}: models 必须是对象`);
-  } else {
-    for (const key of ['a0', 'planner', 'fast']) {
-      if (!manifest.models[key]) warnings.push(`${label}: models.${key} 未提供`);
+  for (const key of ['run_date', 'env', 'env_version', 'commit']) {
+    if (key in manifest && !isNonEmptyString(manifest[key])) {
+      errors.push(`${label}: ${key} 必须是非空字符串`);
     }
   }
-  if (!isPlainObject(manifest.prices)) {
+  if ('seed' in manifest && (!Number.isInteger(manifest.seed) || manifest.seed < 0)) {
+    errors.push(`${label}: seed 必须是非负整数`);
+  }
+  if ('temperature' in manifest
+    && (!Number.isFinite(manifest.temperature) || manifest.temperature < 0 || manifest.temperature > 2)) {
+    errors.push(`${label}: temperature 必须是 0–2 的数字`);
+  }
+  if ('max_steps' in manifest && (!Number.isInteger(manifest.max_steps) || manifest.max_steps <= 0)) {
+    errors.push(`${label}: max_steps 必须是正整数`);
+  }
+  if ('retry' in manifest) {
+    const maxRetries = parseMaxRetries(manifest.retry);
+    if (maxRetries === null) {
+      errors.push(`${label}: retry 必须是非负整数或 max_retries=N 字符串`);
+    } else if (maxRetries > 1) {
+      errors.push(`${label}: retry=${maxRetries} 超过协议上限 1`);
+    }
+  }
+  if ('models' in manifest && !isPlainObject(manifest.models)) {
+    errors.push(`${label}: models 必须是对象`);
+  } else if ('models' in manifest) {
+    for (const key of ['a0', 'planner', 'fast']) {
+      if (!(key in manifest.models)) {
+        warnings.push(`${label}: models.${key} 未提供`);
+      } else if (!isNonEmptyString(manifest.models[key])) {
+        errors.push(`${label}: models.${key} 必须是非空字符串`);
+      }
+    }
+  }
+  if ('prices' in manifest && !isPlainObject(manifest.prices)) {
     errors.push(`${label}: prices 必须是对象`);
-  } else {
-    if (!manifest.prices.date) warnings.push(`${label}: prices.date 未提供，成本口径可能不可追溯`);
+  } else if ('prices' in manifest
+    && (!('date' in manifest.prices) || !isNonEmptyString(manifest.prices.date))) {
+    warnings.push(`${label}: prices.date 未提供，成本口径可能不可追溯`);
   }
 }
 
@@ -104,28 +131,60 @@ function validateTasks(tasks, label, errors, warnings) {
     } else {
       ids.add(row.task_id);
     }
-    if (row.risk && !['low', 'medium', 'high'].includes(row.risk)) {
-      errors.push(`${pos}: risk 必须是 low/medium/high`);
+    for (const key of ['instruction', 'domain', 'app', 'checker']) {
+      if (key in row && !isNonEmptyString(row[key])) {
+        errors.push(`${pos}: ${key} 必须是非空字符串`);
+      }
     }
-    if (row.split && !['public', 'private'].includes(row.split)) {
-      errors.push(`${pos}: split 必须是 public/private`);
+    if ('risk' in row) {
+      if (typeof row.risk !== 'string' || !['low', 'medium', 'high'].includes(row.risk)) {
+        errors.push(`${pos}: risk 必须是 low/medium/high`);
+      }
     }
-    if (typeof row.checker !== 'string' || !row.checker.trim()) {
-      errors.push(`${pos}: checker 必须是非空字符串`);
-    } else if (row.checker === 'human') {
-      warnings.push(`${pos}: checker=human，需按 20% 双人独立评分`);
+    if ('split' in row) {
+      if (typeof row.split !== 'string' || !['public', 'private'].includes(row.split)) {
+        errors.push(`${pos}: split 必须是 public/private`);
+      }
     }
-    if (!Number.isFinite(row.max_steps) || row.max_steps <= 0) {
-      errors.push(`${pos}: max_steps 必须是正数`);
+    if ('max_steps' in row && (!Number.isInteger(row.max_steps) || row.max_steps <= 0)) {
+      errors.push(`${pos}: max_steps 必须是正整数`);
     }
-    if (!Number.isFinite(row.est_minutes) || row.est_minutes <= 0) {
+    if ('est_minutes' in row && (!Number.isFinite(row.est_minutes) || row.est_minutes <= 0)) {
       errors.push(`${pos}: est_minutes 必须是正数`);
     }
   }
   return ids;
 }
 
-function validateResults(rows, label, taskIds, runDir, errors, warnings, maxRetries = 1) {
+function validateTrace(pos, tracePath, runRoot, errors, warnings) {
+  if (tracePath === null || tracePath === '') {
+    warnings.push(`${pos}: trace_path 为空，M3 轨迹指标不可算`);
+    return;
+  }
+  const trace = path.resolve(runRoot, tracePath);
+  const relative = path.relative(runRoot, trace);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    errors.push(`${pos}: trace_path 必须位于 run 目录内：${tracePath}`);
+    return;
+  }
+  let realTrace;
+  try {
+    realTrace = fs.realpathSync(trace);
+  } catch {
+    errors.push(`${pos}: trace_path 不存在：${tracePath}`);
+    return;
+  }
+  const realRelative = path.relative(runRoot, realTrace);
+  if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+    errors.push(`${pos}: trace_path 解析后越出 run 目录（符号链接）：${tracePath}`);
+    return;
+  }
+  if (!fs.statSync(realTrace).isFile()) {
+    errors.push(`${pos}: trace_path 必须指向普通文件：${tracePath}`);
+  }
+}
+
+function validateResults(rows, label, taskIds, runRoot, errors, warnings, maxRetries = 1) {
   if (rows.length === 0) {
     errors.push(`${label}: 没有结果行`);
     return { count: 0 };
@@ -152,9 +211,12 @@ function validateResults(rows, label, taskIds, runDir, errors, warnings, maxRetr
       }
     }
 
-    if (typeof row.config === 'string') configs.add(row.config);
-    else errors.push(`${pos}: config 必须是字符串`);
+    if (isNonEmptyString(row.config)) configs.add(row.config);
+    else errors.push(`${pos}: config 必须是非空字符串`);
 
+    if ('model' in row && !isNonEmptyString(row.model)) {
+      errors.push(`${pos}: model 必须是非空字符串`);
+    }
     if (typeof row.success !== 'boolean') {
       errors.push(`${pos}: success 必须是布尔值（来自 checker，不是模型自述）`);
     }
@@ -166,8 +228,8 @@ function validateResults(rows, label, taskIds, runDir, errors, warnings, maxRetr
     } else if (row.retries > maxRetries) {
       errors.push(`${pos}: retries=${row.retries} 超过 manifest 允许的 ${maxRetries}`);
     }
-    if (!Number.isFinite(row.cost_usd) || row.cost_usd < 0) {
-      errors.push(`${pos}: cost_usd 必须是非负数字`);
+    if (typeof row.cost_usd !== 'number' || !Number.isFinite(row.cost_usd) || row.cost_usd < 0) {
+      errors.push(`${pos}: cost_usd 必须是非负数字（不接受字符串或 null）`);
     }
     if (!Number.isFinite(row.latency_s) || row.latency_s <= 0) {
       errors.push(`${pos}: latency_s 必须是正数`);
@@ -177,19 +239,17 @@ function validateResults(rows, label, taskIds, runDir, errors, warnings, maxRetr
         errors.push(`${pos}: ${key} 必须是非负整数`);
       }
     }
-    if (!('failure_reason' in row)) errors.push(`${pos}: 缺少 failure_reason`);
-    if (!('trace_path' in row)) errors.push(`${pos}: 缺少 trace_path`);
-
-    if (typeof row.trace_path === 'string' && row.trace_path.trim()) {
-      const trace = path.resolve(runDir, row.trace_path);
-      const relative = path.relative(runDir, trace);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
-        errors.push(`${pos}: trace_path 必须位于 run 目录内：${row.trace_path}`);
-      } else if (!fs.existsSync(trace)) {
-        errors.push(`${pos}: trace_path 不存在：${row.trace_path}`);
+    if ('failure_reason' in row && row.failure_reason !== null && typeof row.failure_reason !== 'string') {
+      errors.push(`${pos}: failure_reason 必须是字符串或 null`);
+    }
+    if ('trace_path' in row) {
+      if (typeof row.trace_path === 'string') {
+        validateTrace(pos, row.trace_path, runRoot, errors, warnings);
+      } else if (row.trace_path === null) {
+        validateTrace(pos, null, runRoot, errors, warnings);
+      } else {
+        errors.push(`${pos}: trace_path 必须是字符串或 null`);
       }
-    } else if (row.trace_path === null || row.trace_path === undefined) {
-      warnings.push(`${pos}: trace_path 为空，M3 轨迹指标不可算`);
     }
   }
 
@@ -226,14 +286,16 @@ function validateRun(dir) {
     errors.push(`目录不存在：${dir}`);
     return { dir, errors, warnings, stats, ok: false };
   }
+  const runRoot = fs.realpathSync(dir);
 
   let maxRetries = 1;
-  const manifestPath = path.join(dir, 'manifest.json');
+  const manifestPath = path.join(runRoot, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
     errors.push('缺 manifest.json');
   } else {
     try {
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const text = fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '');
+      const manifest = JSON.parse(text);
       validateManifest(manifest, 'manifest.json', errors, warnings);
       const parsedRetries = parseMaxRetries(manifest.retry);
       if (parsedRetries !== null) maxRetries = parsedRetries;
@@ -243,7 +305,7 @@ function validateRun(dir) {
   }
 
   let taskIds = new Set();
-  const tasksPath = path.join(dir, 'tasks.jsonl');
+  const tasksPath = path.join(runRoot, 'tasks.jsonl');
   if (!fs.existsSync(tasksPath)) {
     errors.push('缺 tasks.jsonl');
   } else {
@@ -256,15 +318,15 @@ function validateRun(dir) {
     }
   }
 
-  const resultsFiles = collectResultsFiles(dir);
+  const resultsFiles = collectResultsFiles(runRoot);
   if (resultsFiles.length === 0) {
     errors.push('未找到任何 */results.jsonl');
   }
   for (const file of resultsFiles) {
-    const label = path.relative(dir, file).replace(/\\/g, '/');
+    const label = path.relative(runRoot, file).replace(/\\/g, '/');
     try {
       const rows = readJsonl(file);
-      const info = validateResults(rows, label, taskIds, dir, errors, warnings, maxRetries);
+      const info = validateResults(rows, label, taskIds, runRoot, errors, warnings, maxRetries);
       stats.results[label] = info.count;
     } catch (err) {
       errors.push(err.message);
@@ -278,6 +340,7 @@ module.exports = {
   MANIFEST_KEYS,
   TASK_KEYS,
   RESULT_KEYS,
+  MAX_JSONL_BYTES,
   readJsonl,
   validateManifest,
   validateTasks,

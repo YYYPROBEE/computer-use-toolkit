@@ -66,12 +66,16 @@ function readImageFromFile(config, baseDir, file) {
   const real = fs.realpathSync(resolved);
   const stat = fs.statSync(real);
   if (!stat.isFile()) throw new Error('screenshot_path 必须是文件');
-  if (config.imageRoots.length > 0 && !assertInsideRoots(real, config.imageRoots)) {
-    throw new Error('截图不在 CUA_FAST_IMAGE_ROOTS（兼容旧名 BIOCUA_FAST_IMAGE_ROOTS）允许的目录内');
+  if (config.imageRoots.length > 0) {
+    if (!assertInsideRoots(real, config.imageRoots)) {
+      throw new Error('截图不在 CUA_FAST_IMAGE_ROOTS（兼容旧名 BIOCUA_FAST_IMAGE_ROOTS）允许的目录内');
+    }
+  } else if (config.backend === 'api') {
+    throw new Error('未配置 CUA_FAST_IMAGE_ROOTS（兼容旧名 BIOCUA_FAST_IMAGE_ROOTS）：api 模式下拒绝读取未约束目录的本机图片；请配置允许目录，或改用 mock 联调');
   }
   const image = fromBuffer(fs.readFileSync(real), real);
   if (config.imageRoots.length === 0) {
-    image.warning = '未设置 CUA_FAST_IMAGE_ROOTS（兼容旧名 BIOCUA_FAST_IMAGE_ROOTS），截图路径未做目录约束';
+    image.warning = '未设置 CUA_FAST_IMAGE_ROOTS（兼容旧名 BIOCUA_FAST_IMAGE_ROOTS），截图路径未做目录约束（仅允许 mock 模式）';
   }
   return image;
 }

@@ -12,7 +12,7 @@ const { ALLOWED_ACTIONS } = require('./fast/prompt');
 const SERVER_INFO = Object.freeze({
   name: 'computer-use-mcp',
   title: 'Computer Use 判定工具包',
-  version: '0.2.0',
+  version: '0.3.0',
 });
 
 const LATEST_PROTOCOL_VERSION = '2025-06-18';
@@ -36,13 +36,16 @@ const READ_ONLY = Object.freeze({
 const COST_GRID_SCHEMA = {
   type: 'object',
   properties: {
-    cost_a0: { type: 'number', exclusiveMinimum: 0, description: 'A0 单次成本（USD），默认 0.022' },
-    cost_b: { type: 'number', exclusiveMinimum: 0, description: 'B 单次成本（USD），默认 0.057' },
-    cost_c: { type: 'number', exclusiveMinimum: 0, description: 'C 单次成本（USD），默认 0.035' },
-    cost_a: { type: 'number', exclusiveMinimum: 0, description: 'A 单次成本（USD），默认 0.658' },
+    cost_a0: { type: 'number', exclusiveMinimum: 0, description: 'A0 单次成本（USD），默认取 cost_estimate 同源模型值 0.021948' },
+    cost_b: { type: 'number', exclusiveMinimum: 0, description: 'B 单次成本（USD），默认取 cost_estimate 同源模型值 0.07387272' },
+    cost_c: { type: 'number', exclusiveMinimum: 0, description: 'C 单次成本（USD），默认取 cost_estimate 同源模型值 0.035212572' },
+    cost_a: { type: 'number', exclusiveMinimum: 0, description: 'A 单次成本（USD），默认取 cost_estimate 同源模型值 0.65844' },
+    success_b: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'B 成功率，默认 0.88' },
+    success_c: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'C 成功率，默认 0.85' },
+    success_a: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'A 成功率，默认 0.90' },
     min: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'R_A0 扫描起点，默认 0.20' },
     max: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'R_A0 扫描终点，默认 0.90' },
-    step: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: '扫描步长，默认 0.05' },
+    step: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: '扫描步长，默认 0.05；网格超过 1000 行会被拒绝' },
   },
   additionalProperties: false,
 };
@@ -51,14 +54,14 @@ const TOOLS = [
   {
     name: 'verdict_grid',
     title: '级联支配阈值网格',
-    description: '扫描 A0 成功率 R_A0，计算 B/C/A 的单位成本比 r、支配阈值与级联打平所需 q*。确定性计算，无模型调用。',
+    description: '扫描 A0 成功率 R_A0，计算 B/C/A 的单位成本比 r、支配阈值与级联打平所需 q*。成本默认值与 cost_estimate 同源，成功率可显式覆盖；场景倍率由本次成本比推导。确定性计算，无模型调用。',
     inputSchema: COST_GRID_SCHEMA,
     handler: verdict.grid,
   },
   {
     name: 'verdict_compare',
     title: '配对判决与 CST 对比',
-    description: '读取 A0 与一个或多个对照的 JSONL 结果，按 task_id 配对，计算成功率、Wilson 95% CI、精确 McNemar、q/q* 与每多一个成功的边际成本。拒绝非布尔 success 与非有限 cost_usd。',
+    description: '读取 A0 与一个或多个对照的 JSONL 结果，按全部配置的共同 task_id 交集配对，计算成功率、Wilson 95% CI、精确 McNemar、q/q* 与每多一个成功的边际成本。重复 task_id 直接拒绝；算术空间与统计支持分开输出。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -77,8 +80,8 @@ const TOOLS = [
           },
           description: '一个或多个对照结果文件',
         },
-        cost_a0: { type: 'number', exclusiveMinimum: 0, description: 'A0 缺 cost_usd 时的默认单次成本，默认 0.022' },
-        cost_x: { type: 'number', exclusiveMinimum: 0, description: '对照缺 cost_usd 时的默认单次成本，默认 0.057' },
+        cost_a0: { type: 'number', exclusiveMinimum: 0, description: 'A0 缺 cost_usd 时的默认单次成本，默认取 cost_estimate 模型值 0.021948' },
+        cost_x: { type: 'number', exclusiveMinimum: 0, description: '对照缺 cost_usd 时的默认单次成本；缺省时按 x[].name 匹配 A/A0/B/C 模型值，自定义名称必须显式提供' },
         base_dir: { type: 'string', description: '相对路径的基准目录，默认进程工作目录' },
       },
       required: ['a0', 'x'],
@@ -95,7 +98,7 @@ const TOOLS = [
       properties: {
         config: { type: 'string', enum: ['A', 'A0', 'B', 'C'], description: '配置档位' },
         n: { type: 'integer', exclusiveMinimum: 0, description: '任务步数，默认 30' },
-        L: { type: 'integer', exclusiveMinimum: 0, description: '重规划间隔步数；A0 默认 3，B 默认 5，C 默认 10' },
+        L: { type: 'integer', exclusiveMinimum: 0, description: '重规划间隔步数；B 默认 5，C 默认 10；A/A0 不使用该参数' },
         rho: { type: 'number', minimum: 0, maximum: 1, description: '快层相对规划器的单价比例，B/C 默认 0.033' },
         success: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: '成功率；A/A0 默认 0.90，B 默认 0.88，C 默认 0.85' },
         in_price: { type: 'number', minimum: 0, description: 'A/A0 输入单价（USD / M tokens）' },
@@ -125,13 +128,18 @@ const TOOLS = [
   {
     name: 'power_analysis',
     title: '样本量与 CI 全宽',
-    description: '给定 n 计算 95% Wilson CI 全宽；或给定最小可检测差异计算每组所需样本量（α=0.05 双侧，power=0.8）。',
+    description: '给定 n 计算 Wilson CI 全宽；或按最小可检测差异计算样本量。独立两组与配对 McNemar 分开输出，支持 alpha、power 与差异方向参数。',
     inputSchema: {
       type: 'object',
       properties: {
         p0: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, description: '基线成功率，默认 0.89' },
-        n: { type: 'integer', exclusiveMinimum: 0, description: '任务数' },
+        n: { type: 'integer', exclusiveMinimum: 0, description: '任务数；返回 Wilson CI 全宽' },
         detect: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, description: '要检测的绝对差异（如 0.175）' },
+        design: { type: 'string', enum: ['independent', 'paired'], description: '样本量设计：独立两组（默认）或配对 McNemar' },
+        direction: { type: 'string', enum: ['decrease', 'increase'], description: '差异方向，默认 decrease（检测下降）' },
+        discordant_rate: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, description: 'design=paired 时的预期不一致对占比' },
+        alpha: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, description: '显著性水平，默认 0.05（双侧）' },
+        power: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1, description: '检验功效，默认 0.8' },
       },
       additionalProperties: false,
     },
@@ -140,14 +148,15 @@ const TOOLS = [
   {
     name: 'attention_savings',
     title: '注意力 ROI 节省率',
-    description: '计算 ROI 替换比、输入 token 节省率、Gate 1 的 50% 临界导航占比，以及只压当前帧时的节省上限。',
+    description: '统一按“单张 ROI 替换每步 history_frames+1 张图”计算 ROI 替换比、输入 token 节省率、Gate 1 的 50% 临界导航占比，以及只压当前帧时的节省上限。目标不可达时临界值返回 null。',
     inputSchema: {
       type: 'object',
       properties: {
         n: { type: 'integer', exclusiveMinimum: 0, description: '每任务帧数，默认 30' },
         k: { type: 'integer', minimum: 0, description: '导航帧数（保留全图），默认 0' },
-        full_image_tokens: { type: 'integer', exclusiveMinimum: 0, description: '全图 tokens，默认 4916' },
-        roi_tokens: { type: 'integer', minimum: 0, description: 'ROI 裁剪后 tokens，默认 350' },
+        full_image_tokens: { type: 'integer', exclusiveMinimum: 0, description: '单张全图 tokens，默认 1229' },
+        roi_tokens: { type: 'integer', minimum: 0, description: '单张 ROI tokens，默认 350' },
+        history_frames: { type: 'integer', minimum: 0, description: '每步历史帧数，默认 3（加当前帧共 4 张图）' },
         step_tokens: { type: 'number', exclusiveMinimum: 0, description: '每步总输入 tokens，默认 5816' },
       },
       additionalProperties: false,
@@ -157,7 +166,7 @@ const TOOLS = [
   {
     name: 'validate_run',
     title: '实验目录格式校验',
-    description: '校验 run 目录的 manifest、tasks 与 */results.jsonl：字段、类型、task 覆盖、trace 越界、retries 上限，以及重试与成本口径。通过只代表格式合格。',
+    description: '校验 run 目录的 manifest、tasks 与 */results.jsonl：必填字段的类型与非空、整数/枚举/值域、task 覆盖、trace 必须是 run 内普通文件（realpath 防符号链接逃逸）、retries 上限，以及重试与成本口径。通过只代表格式合格。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -172,7 +181,7 @@ const TOOLS = [
   {
     name: 'fast_propose_action',
     title: '快模型动作提案',
-    description: '调用配置的 OpenAI 兼容快模型（enable_thinking=false）作为执行器/计划器：根据任务、截图/UI 状态与最近动作，返回受白名单约束的 GUI 动作提案；allowed_actions 显式包含 sequence 时可返回最多 6 个原子动作，包含 select 时可按下拉框坐标与选项文字选择原生下拉，顶层可带 memory 字符串。只提案、不执行；截图会发送到配置的外部 API。',
+    description: '调用快模型（默认 DeepSeek V4.1 Flash，enable_thinking=false）作为执行器/计划器：根据任务、截图/UI 状态与最近动作，返回受白名单约束的 GUI 动作提案；allowed_actions 显式包含 sequence 时可返回最多 6 个原子动作，包含 select 时可按下拉框坐标与选项文字选择原生下拉，顶层可带 memory 字符串。可执行字段超长直接拒绝，不注入截断标记。只提案、不执行；截图与文本会发送到配置的外部 API。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -188,7 +197,7 @@ const TOOLS = [
         ui_state: { type: 'string', description: '可访问性树 / DOM 摘要；与截图可同时提供' },
         history: {
           type: 'array',
-          maxItems: 20,
+          maxItems: 10,
           items: {
             type: 'object',
             properties: {
@@ -197,7 +206,7 @@ const TOOLS = [
             },
             additionalProperties: false,
           },
-          description: '最近动作；服务端最多取最后 10 条',
+          description: '最近动作，最多 10 条（与 schema 上限一致）',
         },
         allowed_actions: {
           type: 'array',
@@ -223,7 +232,7 @@ const TOOLS = [
   {
     name: 'fast_status',
     title: '快模型配置状态',
-    description: '返回快模型后端、模型名、base URL、密钥是否已配置（不返回值）、环境文件、图片根目录与价格配置；不发请求、不返回密钥。',
+    description: '返回快模型后端、模型名、脱敏后的 base URL（去掉 userinfo 与 query）、密钥是否已配置（不返回值）、环境文件、图片根目录与价格配置；不发请求、不返回密钥。',
     inputSchema: {
       type: 'object',
       properties: {},

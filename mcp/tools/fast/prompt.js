@@ -42,9 +42,16 @@ function truncate(text, max) {
 function normalizeHistory(history) {
   if (history === undefined || history === null) return [];
   if (!Array.isArray(history)) throw new Error('history 必须是数组');
-  const entries = history.slice(-10).map((item, index) => {
+  if (history.length > 10) throw new Error('history 最多 10 条（与 schema 上限一致）');
+  const entries = history.map((item, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new Error(`history[${index}] 必须是对象`);
+    }
+    const allowed = ['action', 'result', 'memory'];
+    for (const key of Object.keys(item)) {
+      if (!allowed.includes(key)) {
+        throw new Error(`history[${index}] 含未知字段：${key}（允许：${allowed.join(', ')}）`);
+      }
     }
     const entry = { action: item.action };
     if (item.result !== undefined) {
@@ -151,7 +158,10 @@ function textField(value, key, max, { allowEmpty = false } = {}) {
   if (typeof value !== 'string') throw new Error(`模型返回的 ${key} 必须是字符串`);
   const trimmed = value.trim();
   if (!allowEmpty && !trimmed) throw new Error(`模型返回的 ${key} 不能为空`);
-  return truncate(trimmed, max);
+  if (trimmed.length > max) {
+    throw new Error(`模型返回的 ${key} 超长（${trimmed.length} > ${max} 字符），拒绝注入截断标记`);
+  }
+  return trimmed;
 }
 
 function point(value, key) {

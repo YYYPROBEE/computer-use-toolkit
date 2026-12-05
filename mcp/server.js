@@ -39,6 +39,12 @@ function pickProtocolVersion(params) {
     : LATEST_PROTOCOL_VERSION;
 }
 
+const validId = (value) => value === null
+  || typeof value === 'string'
+  || (typeof value === 'number' && Number.isFinite(value));
+
+let initialized = false;
+
 async function handleMessage(line) {
   let message;
   try {
@@ -54,17 +60,23 @@ async function handleMessage(line) {
   }
   if (!message || typeof message !== 'object' || message.jsonrpc !== '2.0'
     || typeof message.method !== 'string') {
-    replyError(message && message.id, -32600, '无效的 JSON-RPC 请求');
+    const responseId = message && validId(message.id) ? message.id : null;
+    replyError(responseId, -32600, '无效的 JSON-RPC 请求');
     return;
   }
 
   const { id, method, params } = message;
-  const hasId = Object.prototype.hasOwnProperty.call(message, 'id') && id !== null;
+  const hasId = Object.prototype.hasOwnProperty.call(message, 'id');
+  if (hasId && !validId(id)) {
+    replyError(null, -32600, '无效的 JSON-RPC id：只允许 string / number / null');
+    return;
+  }
 
   if (method.startsWith('notifications/')) return;
 
   if (method === 'initialize') {
     if (!hasId) return;
+    initialized = true;
     reply(id, {
       protocolVersion: pickProtocolVersion(params),
       capabilities: { tools: { listChanged: false } },
@@ -79,13 +91,20 @@ async function handleMessage(line) {
     return;
   }
 
+  if (method === 'tools/list' || method === 'tools/call') {
+    if (!initialized) {
+      if (hasId) replyError(id, -32002, '服务器尚未初始化：请先发送 initialize 请求');
+      return;
+    }
+    if (!hasId) return;
+  }
+
   if (method === 'tools/list') {
-    if (hasId) reply(id, { tools: listTools() });
+    reply(id, { tools: listTools() });
     return;
   }
 
   if (method === 'tools/call') {
-    if (!hasId) return;
     if (!params || typeof params.name !== 'string' || !params.name.trim()) {
       replyError(id, -32602, 'tools/call 需要 params.name');
       return;

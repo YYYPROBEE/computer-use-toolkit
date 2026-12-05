@@ -6,10 +6,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 24]
+        os: [ubuntu-latest, windows-latest]
+        node-version: [18, 20, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -17,3 +19,6 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - name: Run MCP tests
         run: cd mcp && npm test
+      - name: Coverage summary (Node 24, Linux)
+        if: runner.os == 'Linux' && matrix.node-version == 24
+        run: cd mcp && node --experimental-test-coverage --test tests/protocol.test.js tests/tools.test.js tests/fast.test.js

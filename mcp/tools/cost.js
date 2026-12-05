@@ -1,16 +1,36 @@
 'use strict';
 
 const { estimateCost } = require('../lib/cost');
-const { expectObject, num, requireString } = require('./util');
+const {
+  expectObject,
+  num,
+  requireString,
+  assertKnownArgs,
+} = require('./util');
 
 const COST_NOTE = '默认单价是 2026-11-12 官网价快照，token 量与成功率为可替换参数；报告时标注 [估算]。';
+
+const COMMON_KEYS = ['config', 'n', 'success'];
+const CONFIG_KEYS = {
+  A: [...COMMON_KEYS, 'in_price', 'out_price', 'image_tokens', 'history', 'text_tokens', 'out_tokens'],
+  A0: [...COMMON_KEYS, 'in_price', 'out_price', 'image_tokens', 'history', 'text_tokens', 'out_tokens'],
+  B: [
+    ...COMMON_KEYS, 'L', 'rho', 'planner_in', 'planner_out', 'fast_in', 'fast_out',
+    'plan_in', 'plan_out', 'roi_in', 'roi_out', 'ver_in', 'ver_out',
+  ],
+  C: [
+    ...COMMON_KEYS, 'L', 'rho', 'planner_in', 'planner_out', 'fast_in', 'fast_out',
+    'plan_in', 'plan_out', 'roi_in', 'roi_out', 'exception_rate', 'code_cost',
+  ],
+};
 
 function estimate(rawArgs) {
   const args = expectObject(rawArgs);
   const config = requireString(args, 'config').toUpperCase();
-  if (!['A', 'A0', 'B', 'C'].includes(config)) {
+  if (!CONFIG_KEYS[config]) {
     throw new Error('config 必须是 A / A0 / B / C');
   }
+  assertKnownArgs(args, CONFIG_KEYS[config]);
 
   const options = {
     n: num(args, 'n', 30, { integer: true, exclusiveMin: 0 }),

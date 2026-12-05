@@ -60,10 +60,15 @@ function resolveInputPath(baseDir, value, key) {
 }
 
 function jsonReplacer(key, value) {
-  if (value === Infinity) return 'Infinity';
-  if (value === -Infinity) return '-Infinity';
-  if (typeof value === 'number' && Number.isNaN(value)) return 'NaN';
+  if (typeof value === 'number' && !Number.isFinite(value)) return null;
   return value;
+}
+
+function assertKnownArgs(args, allowed) {
+  const unknown = Object.keys(args).filter((key) => !allowed.includes(key));
+  if (unknown.length) {
+    throw new Error(`未知参数：${unknown.join(', ')}（允许：${allowed.join(', ')}）`);
+  }
 }
 
 module.exports = {
@@ -73,4 +78,5 @@ module.exports = {
   baseDirFrom,
   resolveInputPath,
   jsonReplacer,
+  assertKnownArgs,
 };

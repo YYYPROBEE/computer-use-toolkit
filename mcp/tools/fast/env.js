@@ -62,17 +62,35 @@ function parseRoots(raw) {
     .filter(Boolean);
 }
 
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value));
-}
-
 function parseInteger(suffix, fallback, min, max) {
   const name = settingName(suffix);
   const raw = process.env[name];
   if (raw === undefined || raw === null || raw === '') return fallback;
   const value = Number(raw);
   if (!Number.isFinite(value)) throw new Error(`${name} 必须是数字`);
-  return clamp(Math.round(value), min, max);
+  if (!Number.isInteger(value)) throw new Error(`${name} 必须是整数，收到 ${raw}`);
+  if (value < min || value > max) {
+    throw new Error(`${name} 必须在 ${min}..${max}，收到 ${raw}`);
+  }
+  return value;
+}
+
+// 只保留协议、主机、端口与路径，去掉 userinfo / query / hash，避免把 URL 里的凭据带进输出。
+function sanitizeUrl(raw) {
+  try {
+    const parsed = new URL(String(raw));
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
+function isLoopbackHost(hostname) {
+  const host = String(hostname || '').toLowerCase();
+  return host === 'localhost'
+    || host === '::1'
+    || host === '[::1]'
+    || /^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
 function loadEnvFile(file, target = process.env) {
@@ -141,10 +159,16 @@ function getFastConfig() {
   try {
     parsed = new URL(baseUrl);
   } catch {
-    throw new Error(`${baseUrlName} 不是合法 URL：${baseUrl}`);
+    throw new Error(`${baseUrlName} 不是合法 URL（原值含可能泄露的凭据，不回显）`);
   }
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error(`${baseUrlName} 必须是 http(s)`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`${baseUrlName} 不能包含 URL userinfo（Basic Auth 形式）；请把凭据放到 CUA_FAST_API_KEY；错误与状态输出不回显原值`);
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new Error(`${baseUrlName} 是非本机 HTTP 端点，API key 与请求内容会明文传输；请改用 HTTPS 或 localhost 联调`);
   }
 
   const timeoutMs = parseInteger('TIMEOUT_MS', 20000, 1000, 120000);
@@ -175,6 +199,8 @@ module.exports = {
   getFastConfig,
   resetEnvForTests,
   settingName,
+  sanitizeUrl,
+  isLoopbackHost,
   SETTING_PREFIXES,
   DEFAULT_BASE_URL,
   DEFAULT_MODEL,

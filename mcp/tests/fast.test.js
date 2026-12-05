@@ -304,6 +304,162 @@ test('截图目录约束与未设置根目录时的警告', async (t) => {
   assert.ok(allowed.data.warnings.some((warning) => warning.includes('未设置 CUA_FAST_IMAGE_ROOTS')));
 });
 
+test('api 模式未配置图片目录时拒绝读取本机文件', async (t) => {
+  const api = await fakeApi(actionResponse({ type: 'wait', ms: 100 }));
+  t.after(() => closeFake(api));
+  const client = startServer(baseEnv(api.port, { BIOCUA_FAST_IMAGE_ROOTS: '' }));
+  t.after(() => client.stop());
+  await client.initialize();
+
+  const { result } = await call(client, 'fast_propose_action', {
+    instruction: '点击',
+    screenshot_path: TINY,
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /api 模式下拒绝读取未约束目录/);
+  assert.equal(api.requests.length, 0);
+});
+
+test('fast_status 脱敏 base URL，非本机 HTTP 与环境整数非法被拒绝', async (t) => {
+  const redacted = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_BASE_URL: 'https://example.com/v1/chat?api_key=url-secret',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+    BIOCUA_FAST_TIMEOUT_MS: '',
+    BIOCUA_FAST_MAX_TOKENS: '',
+  });
+  t.after(() => redacted.stop());
+  await redacted.initialize();
+  const status = await call(redacted, 'fast_status', {});
+  assert.equal(status.data.baseUrl, 'https://example.com/v1/chat');
+  assert.ok(!JSON.stringify(status.data).includes('url-secret'));
+
+  const plainHttp = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_BASE_URL: 'http://example.com/v1/chat',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+  });
+  t.after(() => plainHttp.stop());
+  await plainHttp.initialize();
+  const httpStatus = await call(plainHttp, 'fast_status', {});
+  assert.match(httpStatus.data.error, /非本机 HTTP 端点/);
+
+  const badTimeout = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_TIMEOUT_MS: '1.6',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+  });
+  t.after(() => badTimeout.stop());
+  await badTimeout.initialize();
+  const timeoutStatus = await call(badTimeout, 'fast_status', {});
+  assert.match(timeoutStatus.data.error, /必须是整数/);
+
+  const bigTokens = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_MAX_TOKENS: '999999',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+  });
+  t.after(() => bigTokens.stop());
+  await bigTokens.initialize();
+  const tokensStatus = await call(bigTokens, 'fast_status', {});
+  assert.match(tokensStatus.data.error, /必须在 16\.\.2048/);
+});
+
+test('history 超过 10 条与可执行字段超长被拒绝', async (t) => {
+  let mode = 'long-text';
+  const api = await fakeApi(() => (mode === 'long-text'
+    ? actionResponse({ type: 'type', text: 'x'.repeat(4001) })()
+    : actionResponse({ type: 'click', x: 1, y: 2 })()));
+  t.after(() => closeFake(api));
+  const client = startServer(baseEnv(api.port));
+  t.after(() => client.stop());
+  await client.initialize();
+
+  const history = Array.from({ length: 11 }, (_, index) => ({
+    action: { type: 'click', x: index, y: index },
+    result: 'ok',
+  }));
+  const tooMany = await call(client, 'fast_propose_action', {
+    instruction: '点击',
+    ui_state: '桌面',
+    history,
+  });
+  assert.equal(tooMany.result.isError, true);
+  assert.match(tooMany.result.content[0].text, /history 最多 10 条/);
+  assert.equal(api.requests.length, 0);
+
+  const longText = await call(client, 'fast_propose_action', {
+    instruction: '输入',
+    ui_state: '输入框',
+  });
+  assert.equal(longText.result.isError, true);
+  assert.match(longText.result.content[0].text, /超长/);
+  assert.match(longText.result.content[0].text, /拒绝注入截断标记/);
+
+  mode = 'click';
+  const ok = await call(client, 'fast_propose_action', {
+    instruction: '点击',
+    ui_state: '桌面',
+  });
+  assert.equal(ok.data.action.type, 'click');
+});
+
+test('BASE_URL 含 userinfo 被拒绝且不回显凭据', async (t) => {
+  const client = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_BASE_URL: 'https://user:secret@example.com/v1',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+  });
+  t.after(() => client.stop());
+  await client.initialize();
+
+  const status = await call(client, 'fast_status', {});
+  assert.match(status.data.error, /不能包含 URL userinfo/);
+  assert.ok(!JSON.stringify(status.data).includes('secret'));
+
+  const proposal = await call(client, 'fast_propose_action', {
+    instruction: '点击',
+    ui_state: '桌面',
+  });
+  assert.equal(proposal.result.isError, true);
+  assert.ok(!proposal.result.content[0].text.includes('secret'));
+});
+
+test('history 条目含未知字段被拒绝', async (t) => {
+  const client = startServer({
+    BIOCUA_FAST_BACKEND: 'mock',
+    BIOCUA_FAST_ENV_FILE: '',
+    BIOCUA_FAST_API_KEY: '',
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+  });
+  t.after(() => client.stop());
+  await client.initialize();
+
+  const { result } = await call(client, 'fast_propose_action', {
+    instruction: '点击',
+    ui_state: '桌面',
+    history: [{ action: { type: 'click', x: 1, y: 2 }, result: 'ok', zzz: 1 }],
+  });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /未知字段：zzz/);
+});
+
 test('env 文件只加载白名单键', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'biocua-mcp-env-'));
   const file = path.join(dir, '.env');

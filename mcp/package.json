@@ -1,6 +1,6 @@
 {
   "name": "computer-use-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Computer Use 判定工具包 MCP 服务器（零依赖 stdio）：成本、级联判决、样本量、注意力节省率与 run 校验，可接入任意 MCP 客户端。",
   "main": "server.js",

@@ -158,4 +158,8 @@ function estimateCost(config, options = {}) {
   return result;
 }
 
-module.exports = { DEFAULTS, estimateCost };
+function defaultCost(config) {
+  return estimateCost(config, {}).cost;
+}
+
+module.exports = { DEFAULTS, estimateCost, defaultCost };

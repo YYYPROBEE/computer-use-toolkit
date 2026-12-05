@@ -74,6 +74,56 @@ test('未知工具是协议错误，工具执行错误是 isError 结果', async
   assert.match(missing.content[0].text, /文件不存在/);
 });
 
+test('未初始化时 tools/list 与 tools/call 被拒绝', async (t) => {
+  const client = startServer();
+  t.after(() => client.stop());
+
+  await assert.rejects(
+    client.request('tools/list', {}),
+    (err) => err.rpc && err.rpc.code === -32002,
+  );
+  await assert.rejects(
+    client.request('tools/call', { name: 'verdict_grid', arguments: {} }),
+    (err) => err.rpc && err.rpc.code === -32002,
+  );
+
+  await client.initialize();
+  const { tools } = await client.request('tools/list', {});
+  assert.equal(tools.length, 8);
+});
+
+test('initialize 通知不完成初始化', async (t) => {
+  const client = startServer();
+  t.after(() => client.stop());
+
+  client.notify('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+  await assert.rejects(
+    client.request('tools/list', {}),
+    (err) => err.rpc && err.rpc.code === -32002,
+  );
+
+  await client.initialize();
+  const { tools } = await client.request('tools/list', {});
+  assert.equal(tools.length, 8);
+});
+
+test('null id 请求会得到 null id 响应，非法 id 被拒绝', async (t) => {
+  const client = startServer();
+  t.after(() => client.stop());
+  await client.initialize();
+
+  client.sendRaw(JSON.stringify({ jsonrpc: '2.0', id: null, method: 'ping' }));
+  await client.request('ping');
+  const nullPing = client.messages.find((message) => message.id === null && message.result);
+  assert.ok(nullPing, '应返回 id=null 的 ping 结果');
+
+  client.sendRaw(JSON.stringify({ jsonrpc: '2.0', id: {}, method: 'ping' }));
+  await client.request('ping');
+  const invalid = client.messages.find((message) => message.error && message.error.code === -32600);
+  assert.ok(invalid, '对象 id 应返回 -32600');
+  assert.equal(invalid.id, null);
+});
+
 test('未知方法与畸形 JSON 的错误码', async (t) => {
   const client = startServer();
   t.after(() => client.stop());
@@ -117,6 +167,7 @@ test('tools/call 走完整链路返回可解析 JSON', async (t) => {
   });
   assert.equal(result.isError, undefined);
   const data = JSON.parse(result.content[0].text);
-  assert.ok(Math.abs(data.thresholds.b - (0.88 / (0.057 / 0.022))) < 1e-12);
+  assert.ok(Math.abs(data.thresholds.b - (0.88 / (0.07387272 / 0.021948))) < 1e-12);
   assert.equal(data.rows.length, 15);
+
 });
